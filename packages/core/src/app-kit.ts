@@ -2,7 +2,6 @@ import { Address, PublicClient, WalletClient, http, LocalAccount } from 'viem';
 import { entryPoint07Address, createPaymasterClient } from 'viem/account-abstraction';
 import { toKernelSmartAccount } from 'permissionless/accounts';
 import { createSmartAccountClient, SmartAccountClient } from 'permissionless';
-import { toRadiusSimpleSmartAccount } from './lib/radius-simple-account';
 import {
   SbcAppKitConfig,
   UserOperationParams,
@@ -267,7 +266,7 @@ export class SbcAppKit {
 
   /**
    * Initialize the Smart Account client using SBC's infrastructure.
-   * Uses Kernel Smart Account for Base/Base Sepolia and SimpleAccount for Radius (testnet and mainnet).
+   * Uses a Kernel smart account on Base and Base Sepolia.
    */
   private async initializeSmartAccountClient(): Promise<SmartAccountClient> {
     if (this.smartAccountClient) {
@@ -283,61 +282,34 @@ export class SbcAppKit {
     try {
       this.logInfo('initializing_smart_account_client');
 
-      // Check if using Radius (testnet or mainnet - requires custom EntryPoint and Factory)
-      const isRadius = this.config.chain.id === 72344 || this.config.chain.id === 723487;
-
       this.logInfo('chain_detection', {
         chainId: this.config.chain.id,
         chainName: this.config.chain.name,
-        isRadius
       });
 
-      let smartAccount;
+      this.logInfo('creating_kernel_account', {
+        message: 'Using standard Kernel Smart Account',
+        owner: this.walletClient.account.address
+      });
 
-      if (isRadius) {
-        // Use Radius-specific SimpleAccount implementation
-        this.logInfo('radius_account_creation_starting', {
-          message: 'Using Radius custom EntryPoint and Factory',
-          owner: this.walletClient.account.address
-        });
+      const smartAccount = await toKernelSmartAccount({
+        client: this.publicClient,
+        owners: [this.walletClient.account as LocalAccount],
+        entryPoint: {
+          address: entryPoint07Address,
+          version: "0.7",
+        },
+        version: "0.3.1"
+      });
 
-        smartAccount = await toRadiusSimpleSmartAccount({
-          client: this.publicClient,
-          owner: this.walletClient as WalletClient,
-        });
+      this.logInfo('kernel_account_created', {
+        accountAddress: smartAccount.address,
+        entryPoint: entryPoint07Address
+      });
 
-        this.logInfo('radius_account_created', {
-          accountAddress: smartAccount.address,
-          entryPoint: smartAccount.entryPoint.address,
-          entryPointVersion: smartAccount.entryPoint.version
-        });
-      } else {
-        // Use standard Kernel account for non-Radius chains (Base, Base Sepolia)
-        this.logInfo('creating_kernel_account', {
-          message: 'Using standard Kernel Smart Account',
-          owner: this.walletClient.account.address
-        });
-
-        smartAccount = await toKernelSmartAccount({
-          client: this.publicClient,
-          owners: [this.walletClient.account as LocalAccount],
-          entryPoint: {
-            address: entryPoint07Address,
-            version: "0.7",
-          },
-          version: "0.3.1"
-        });
-
-        this.logInfo('kernel_account_created', {
-          accountAddress: smartAccount.address,
-          entryPoint: entryPoint07Address
-        });
-      }
-
-      // Create paymaster and smart account clients (same for both)
       this.logInfo('creating_paymaster_client', {
         aaProxyUrl: this.aaProxyUrl,
-        accountType: isRadius ? 'radius-simple' : 'kernel'
+        accountType: 'kernel'
       });
 
       const paymaster = createPaymasterClient({
@@ -345,7 +317,7 @@ export class SbcAppKit {
       });
 
       this.logInfo('creating_smart_account_client', {
-        accountType: isRadius ? 'radius-simple' : 'kernel'
+        accountType: 'kernel'
       });
 
       this.smartAccountClient = createSmartAccountClient({
@@ -355,14 +327,10 @@ export class SbcAppKit {
         paymaster,
         userOperation: {
           estimateFeesPerGas: async () => {
-            let gasPrice = await this.publicClient.getGasPrice();
-            // Radius testnet: add 1 gwei to ensure non-zero gas price
-            if (isRadius) {
-              gasPrice = gasPrice + 1000000000n; // +1 gwei
-            }
+            const gasPrice = await this.publicClient.getGasPrice();
             return {
               maxFeePerGas: gasPrice,
-              maxPriorityFeePerGas: isRadius ? gasPrice : gasPrice * 2n,
+              maxPriorityFeePerGas: gasPrice * 2n,
             };
           },
         },
@@ -370,7 +338,7 @@ export class SbcAppKit {
 
       this.logInfo('smart_account_client_initialized', {
         accountAddress: smartAccount.address,
-        accountType: isRadius ? 'radius-simple' : 'kernel',
+        accountType: 'kernel',
         chainId: this.config.chain.id,
         chainName: this.config.chain.name
       });
@@ -465,46 +433,18 @@ export class SbcAppKit {
       const calls = this.normalizeToCalls(params);
       this.logInfo('normalized_calls', { callsCount: calls.length });
 
-      // Radius requires explicit gas limits to avoid estimation issues
-      const isRadius = this.config.chain.id === 72344 || this.config.chain.id === 723487;
-      const gasLimits = isRadius ? {
-        callGasLimit: 300000n,
-        verificationGasLimit: 300000n,
-        preVerificationGas: 100000n,
-      } : {};
-
-      if (isRadius) {
-        this.logInfo('radius_explicit_gas_limits', {
-          message: 'Using explicit gas limits for Radius',
-          callGasLimit: gasLimits.callGasLimit?.toString(),
-          verificationGasLimit: gasLimits.verificationGasLimit?.toString(),
-          preVerificationGas: gasLimits.preVerificationGas?.toString()
-        });
-      }
-
       // Send user operation through permissionless with SBC's bundler and paymaster
       const userOpHash = await smartAccountClient.sendUserOperation({
         calls,
-        ...gasLimits
       });
       this.logInfo('user_operation_sent', { userOpHash });
 
       // Wait for the transaction to be mined
       this.logInfo('waiting_for_receipt');
 
-      let receipt;
-      if (isRadius) {
-        // Radius: Use chain-direct polling as primary method
-        // The bundler's eth_getUserOperationReceipt may not return receipts reliably
-        // due to getLogs configuration issues. Instead, we poll the chain directly
-        // for the UserOperationEvent log matching our userOpHash.
-        receipt = await this.waitForUserOperationOnChain(userOpHash, smartAccountClient);
-      } else {
-        // Other chains: Use standard bundler receipt polling
-        receipt = await smartAccountClient.waitForUserOperationReceipt({
-          hash: userOpHash
-        });
-      }
+      const receipt = await smartAccountClient.waitForUserOperationReceipt({
+        hash: userOpHash
+      });
 
       const result = {
         userOperationHash: userOpHash,
@@ -521,88 +461,6 @@ export class SbcAppKit {
       this.logError('user_operation_failed', { error: message });
       throw new Error(`Failed to send user operation: ${message}`);
     }
-  }
-
-  /**
-   * Wait for a UserOperation to be included on-chain by polling for the UserOperationEvent log.
-   *
-   * This is used as a fallback when the bundler's eth_getUserOperationReceipt doesn't return
-   * receipts reliably (e.g., on Radius where the bundler's getLogs may not find events).
-   *
-   * @param userOpHash - The hash of the UserOperation to wait for
-   * @param smartAccountClient - The smart account client (used to get EntryPoint address)
-   * @returns The receipt object matching the format of waitForUserOperationReceipt
-   */
-  private async waitForUserOperationOnChain(
-    userOpHash: `0x${string}`,
-    smartAccountClient: SmartAccountClient
-  ): Promise<{ receipt: { transactionHash: `0x${string}`; blockNumber: bigint; gasUsed: bigint } }> {
-    const maxAttempts = 60; // 60 attempts
-    const pollInterval = 2000; // 2 seconds between polls
-    const maxWaitTime = maxAttempts * pollInterval; // 120 seconds total
-
-    this.logInfo('chain_direct_polling_started', {
-      userOpHash,
-      entryPointAddress: smartAccountClient.account?.entryPoint?.address,
-      maxWaitTime: `${maxWaitTime / 1000}s`
-    });
-
-    // Poll pimlico_getUserOperationStatus via the bundler for the tx hash.
-    // Radius blocks increment ~1600/sec, making getLogs with fromBlock..latest
-    // exceed the RPC's block range limit almost immediately. The bundler's
-    // status endpoint reliably returns the tx hash once the op is included.
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      try {
-        const response = await fetch(this.aaProxyUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'pimlico_getUserOperationStatus',
-            params: [userOpHash],
-          }),
-        });
-        const json = await response.json() as { result?: { status: string; transactionHash?: string } };
-        const status = json.result?.status;
-        const txHash = json.result?.transactionHash as `0x${string}` | undefined;
-
-        if (status === 'included' && txHash) {
-          const txReceipt = await this.publicClient.getTransactionReceipt({ hash: txHash });
-
-          this.logInfo('chain_direct_polling_success', {
-            userOpHash,
-            transactionHash: txHash,
-            blockNumber: txReceipt.blockNumber.toString(),
-            attempt: attempt + 1
-          });
-
-          return {
-            receipt: {
-              transactionHash: txHash,
-              blockNumber: txReceipt.blockNumber,
-              gasUsed: txReceipt.gasUsed,
-            }
-          };
-        }
-
-        if (status === 'rejected' || status === 'failed') {
-          throw new Error(`UserOperation ${status}. Hash: ${userOpHash}`);
-        }
-      } catch (error) {
-        if (error instanceof Error && (error.message.includes('rejected') || error.message.includes('failed'))) {
-          throw error;
-        }
-        this.logInfo('chain_direct_polling_attempt_error', {
-          attempt: attempt + 1,
-          error: formatError(error)
-        });
-      }
-
-      await new Promise(resolve => setTimeout(resolve, pollInterval));
-    }
-
-    throw new Error(`UserOperation not found on chain after ${maxWaitTime / 1000} seconds. Hash: ${userOpHash}`);
   }
 
   /**
@@ -718,55 +576,6 @@ export class SbcAppKit {
       const calls = this.normalizeToCalls(params);
       this.logInfo('prepared_calls_for_estimation', { callsCount: calls.length });
 
-      // Radius requires explicit gas limits
-      const isRadius = this.config.chain.id === 72344 || this.config.chain.id === 723487;
-      const gasLimits = isRadius ? {
-        callGasLimit: 300000n,
-        verificationGasLimit: 300000n,
-        preVerificationGas: 100000n,
-      } : {};
-
-      if (isRadius) {
-        this.logInfo('radius_estimation_with_explicit_limits', {
-          message: 'Using explicit gas limits for Radius estimation',
-          callGasLimit: gasLimits.callGasLimit?.toString(),
-          verificationGasLimit: gasLimits.verificationGasLimit?.toString(),
-          preVerificationGas: gasLimits.preVerificationGas?.toString()
-        });
-
-        // For Radius, return the explicit gas limits directly
-        // since estimation doesn't work reliably
-        const gasPrice = await this.publicClient.getGasPrice();
-        const accountBalance = await this.publicClient.getBalance({
-          address: smartAccountClient.account.address
-        });
-
-        const totalGasUsed = (gasLimits.preVerificationGas || 0n) + (gasLimits.verificationGasLimit || 0n) + (gasLimits.callGasLimit || 0n);
-        const totalGasCost = (totalGasUsed * gasPrice * 110n) / 100n;
-
-        const estimateResult = {
-          preVerificationGas: gasLimits.preVerificationGas?.toString() || '0',
-          verificationGasLimit: gasLimits.verificationGasLimit?.toString() || '0',
-          callGasLimit: gasLimits.callGasLimit?.toString() || '0',
-          maxFeePerGas: gasPrice.toString(),
-          maxPriorityFeePerGas: (gasPrice * 2n).toString(),
-          totalGasUsed: totalGasUsed.toString(),
-          totalGasCost: totalGasCost.toString(),
-          paymasterVerificationGasLimit: undefined,
-          paymasterPostOpGasLimit: undefined
-        };
-
-        this.logInfo('radius_gas_estimation_completed', {
-          totalGasUsed: estimateResult.totalGasUsed,
-          totalGasCost: estimateResult.totalGasCost,
-          gasPrice: gasPrice.toString(),
-          accountBalance: accountBalance.toString()
-        });
-
-        return estimateResult;
-      }
-
-      // Standard estimation for non-Radius chains
       // First prepare the user operation to get the proper structure with all required fields
       this.logInfo('preparing_user_operation_for_estimation');
       const preparedUserOp = await smartAccountClient.prepareUserOperation({

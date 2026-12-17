@@ -1,7 +1,6 @@
 import { SbcAppKit } from '../app-kit';
 import { SbcAppKitConfig } from '../types';
 import { base, baseSepolia } from 'viem/chains';
-import { radiusTestnet, radius } from '../lib/radius-network';
 import { Chain } from 'viem';
 
 // Mock external dependencies
@@ -59,19 +58,6 @@ jest.mock('permissionless/accounts', () => ({
     address: '0x9876543210987654321098765432109876543210',
     getNonce: jest.fn().mockResolvedValue(5),
   }))
-}));
-
-jest.mock('../lib/radius-simple-account', () => ({
-  toRadiusSimpleSmartAccount: jest.fn(() => Promise.resolve({
-    address: '0xabcdef1234567890abcdef1234567890abcdef12',
-    getNonce: jest.fn().mockResolvedValue(3),
-    entryPoint: {
-      address: '0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F',
-      version: '0.7'
-    }
-  })),
-  RADIUS_ENTRY_POINT_ADDRESS: '0xfA15FF1e8e3a66737fb161e4f9Fa8935daD7B04F',
-  RADIUS_SIMPLE_ACCOUNT_FACTORY_ADDRESS: '0x7d8fB3E53d345601a02C3214e314f28668510b03'
 }));
 
 jest.mock('permissionless', () => ({
@@ -789,18 +775,7 @@ describe('SbcAppKit', () => {
       expect(kit.getChain()).toBe(baseSepolia);
     });
 
-    it('should support Radius Testnet', () => {
-      const config: SbcAppKitConfig = {
-        apiKey: 'sbc-test123456',
-        chain: radiusTestnet
-      };
-
-      const kit = new SbcAppKit(config);
-      expect(kit.getChain()).toBe(radiusTestnet);
-      expect(kit.getChainConfig().id).toBe(72344);
-    });
-
-    it('should initialize Radius Testnet with custom EntryPoint', async () => {
+    it('should use a Kernel account for Base', async () => {
       const mockAccounts = ['0x1234567890123456789012345678901234567890'];
       (global as any).window = {
         ethereum: {
@@ -809,96 +784,7 @@ describe('SbcAppKit', () => {
         }
       };
 
-      const config: SbcAppKitConfig = {
-        apiKey: 'sbc-test123456',
-        chain: radiusTestnet
-      };
-
-      const kit = new SbcAppKit(config);
-      await kit.connectWallet('metamask');
-
-      const account = await kit.getAccount();
-      // Should use Radius-specific address
-      expect(account.address).toBe('0xabcdef1234567890abcdef1234567890abcdef12');
-    });
-
-    it('should use Radius SimpleAccount for Radius Testnet', async () => {
-      const mockAccounts = ['0x1234567890123456789012345678901234567890'];
-      (global as any).window = {
-        ethereum: {
-          isMetaMask: true,
-          request: jest.fn().mockResolvedValue(mockAccounts)
-        }
-      };
-
-      const { toRadiusSimpleSmartAccount } = require('../lib/radius-simple-account');
       const { toKernelSmartAccount } = require('permissionless/accounts');
-
-      const config: SbcAppKitConfig = {
-        apiKey: 'sbc-test123456',
-        chain: radiusTestnet
-      };
-
-      const kit = new SbcAppKit(config);
-      await kit.connectWallet('metamask');
-
-      // Should call toRadiusSimpleSmartAccount for Radius, not toKernelSmartAccount
-      expect(toRadiusSimpleSmartAccount).toHaveBeenCalled();
-      expect(toKernelSmartAccount).not.toHaveBeenCalled();
-    });
-
-    it('should support Radius Mainnet', () => {
-      const config: SbcAppKitConfig = {
-        apiKey: 'sbc-test123456',
-        chain: radius
-      };
-
-      const kit = new SbcAppKit(config);
-      expect(kit.getChain()).toBe(radius);
-      expect(kit.getChainConfig().id).toBe(723487);
-    });
-
-    it('should use Radius SimpleAccount for Radius Mainnet', async () => {
-      const mockAccounts = ['0x1234567890123456789012345678901234567890'];
-      (global as any).window = {
-        ethereum: {
-          isMetaMask: true,
-          request: jest.fn().mockResolvedValue(mockAccounts)
-        }
-      };
-
-      const { toRadiusSimpleSmartAccount } = require('../lib/radius-simple-account');
-      const { toKernelSmartAccount } = require('permissionless/accounts');
-
-      toRadiusSimpleSmartAccount.mockClear();
-      toKernelSmartAccount.mockClear();
-
-      const config: SbcAppKitConfig = {
-        apiKey: 'sbc-test123456',
-        chain: radius
-      };
-
-      const kit = new SbcAppKit(config);
-      await kit.connectWallet('metamask');
-
-      expect(toRadiusSimpleSmartAccount).toHaveBeenCalled();
-      expect(toKernelSmartAccount).not.toHaveBeenCalled();
-    });
-
-    it('should use Kernel account for Base chains, not Radius account', async () => {
-      const mockAccounts = ['0x1234567890123456789012345678901234567890'];
-      (global as any).window = {
-        ethereum: {
-          isMetaMask: true,
-          request: jest.fn().mockResolvedValue(mockAccounts)
-        }
-      };
-
-      const { toRadiusSimpleSmartAccount } = require('../lib/radius-simple-account');
-      const { toKernelSmartAccount } = require('permissionless/accounts');
-
-      // Clear previous calls
-      toRadiusSimpleSmartAccount.mockClear();
       toKernelSmartAccount.mockClear();
 
       const config: SbcAppKitConfig = {
@@ -909,9 +795,7 @@ describe('SbcAppKit', () => {
       const kit = new SbcAppKit(config);
       await kit.connectWallet('metamask');
 
-      // Should call toKernelSmartAccount for Base, not toRadiusSimpleSmartAccount
       expect(toKernelSmartAccount).toHaveBeenCalled();
-      expect(toRadiusSimpleSmartAccount).not.toHaveBeenCalled();
     });
   });
 
