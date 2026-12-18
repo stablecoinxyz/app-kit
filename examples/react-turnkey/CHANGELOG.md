@@ -1,5 +1,13 @@
 # react-turnkey
 
+## 0.0.6
+
+### Patch Changes
+
+- Updated dependencies [4ca6e76]
+  - @stablecoin.xyz/core@2.0.0
+  - @stablecoin.xyz/react@0.6.2
+
 ## 0.0.5
 
 ### Patch Changes

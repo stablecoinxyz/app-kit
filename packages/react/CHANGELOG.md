@@ -1,5 +1,12 @@
 # @stablecoin.xyz/react
 
+## 0.6.2
+
+### Patch Changes
+
+- Updated dependencies [4ca6e76]
+  - @stablecoin.xyz/core@2.0.0
+
 ## 0.6.1
 
 ### Patch Changes

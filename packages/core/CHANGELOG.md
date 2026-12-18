@@ -1,5 +1,11 @@
 # @stablecoin.xyz/core
 
+## 2.0.0
+
+### Major Changes
+
+- 4ca6e76: Remove Radius mainnet and testnet. The SDK accepts Base and Base Sepolia.
+
 ## 1.6.4
 
 ### Patch Changes
